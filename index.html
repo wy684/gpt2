@@ -1,0 +1,882 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IE Chair 生產監控中心</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5fa;color:#1d3049;font-family:Arial,"Noto Sans TC",sans-serif}
+header{background:#173957;color:white;padding:25px 5%}
+header h1{margin:0;font-size:25px}
+header p{color:#c7d8e8;margin-bottom:0}
+main{max-width:1400px;margin:auto;padding:22px}
+.panel{background:white;padding:20px;border-radius:13px;margin-bottom:18px;box-shadow:0 3px 15px #00000008}
+h2{font-size:18px;margin-top:0}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.field{display:grid;gap:5px;flex:1;min-width:150px}
+label{font-size:12px;color:#687b91}
+input,select,button{padding:10px;border:1px solid #ccd6e2;border-radius:7px;font-size:14px}
+button{background:#24649a;color:white;border:0;cursor:pointer}
+button:disabled{opacity:.5}
+.status{padding:12px;background:#edf4fa;border-radius:8px;margin-top:12px;font-size:13px;overflow-wrap:anywhere}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.metric{padding:16px;background:#f7f9fc;border-radius:10px;border:1px solid #e5ebf2}
+.metric small{color:#718096}
+.metric strong{display:block;font-size:24px;margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
+th,td{padding:11px;text-align:center;border-bottom:1px solid #e8edf3}
+th{background:#f1f5f9}
+.table-wrap{overflow-x:auto}
+.bar{display:flex;align-items:center;gap:10px;margin:13px 0}
+.bar span:first-child{width:55px}
+.track{height:12px;background:#e9eef4;border-radius:20px;flex:1;overflow:hidden}
+.fill{height:100%;background:#3697b5;border-radius:20px}
+.bar b{width:65px;text-align:right}
+.station{padding:12px;border:1px solid #c8d9e8;background:#f5f9fc;border-radius:9px;margin:8px;min-width:130px}
+.station.hot{border:2px solid #d45a61;background:#fff2f2}
+.flow{display:flex;gap:12px;overflow-x:auto;align-items:center}
+.muted{color:#78899c;font-size:12px}
+@media(max-width:800px){
+ .cards{grid-template-columns:repeat(2,1fr)}
+ .grid{grid-template-columns:1fr}
+ main{padding:12px}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<h1>🪑 IE Chair 組裝線即時監控中心</h1>
+<p>Production Line Real-Time Monitoring</p>
+</header>
+
+<main>
+
+<section class="panel">
+<h2>資料庫連線與測試篩選</h2>
+<div class="controls">
+ <div class="field">
+  <label>Supabase URL</label>
+  <input id="url" value="https://dnbngzuwaltmkalfyydk.supabase.co">
+ </div>
+ <div class="field">
+  <label>Supabase Publishable Key</label>
+  <input id="key" type="password" placeholder="輸入 publishable key">
+ </div>
+ <button onclick="connect()">連線</button>
+ <button onclick="refreshData()">更新資料</button>
+</div>
+
+<div class="controls" style="margin-top:12px">
+ <div class="field">
+  <label>組別</label>
+  <select id="group" onchange="updateRuns()">
+   <option value="">全部組別</option>
+  </select>
+ </div>
+ <div class="field">
+  <label>測試場次</label>
+  <select id="round" onchange="updateRuns()">
+   <option value="">全部場次</option>
+  </select>
+ </div>
+ <div class="field">
+  <label>生產 Run</label>
+  <select id="run" onchange="render()">
+   <option value="">全部執行紀錄</option>
+  </select>
+ </div>
+</div>
+<div id="status" class="status">尚未連線</div>
+</section>
+
+<section class="panel">
+<h2>01｜生產績效總覽</h2>
+<div class="cards">
+ <div class="metric">
+  <small>完工產品數</small>
+  <strong id="output">—</strong>
+ </div>
+ <div class="metric">
+  <small>實際生產時間</small>
+  <strong id="elapsed">—</strong>
+ </div>
+ <div class="metric">
+  <small>整線 CT</small>
+  <strong id="cycle">—</strong>
+ </div>
+ <div class="metric">
+  <small>產出率</small>
+  <strong id="rate">—</strong>
+ </div>
+ <div class="metric">
+  <small>瓶頸工站</small>
+  <strong id="bottleneck">—</strong>
+ </div>
+ <div class="metric">
+  <small>線平衡率</small>
+  <strong id="balance">—</strong>
+ </div>
+ <div class="metric">
+  <small>總加工時間</small>
+  <strong id="worktime">—</strong>
+ </div>
+ <div class="metric">
+  <small>平均 WIP</small>
+  <strong id="wip">—</strong>
+ </div>
+</div>
+<p class="muted">
+整線 CT = 首件開工至末件完工的經過時間 ÷ 完工產品數。
+</p>
+</section>
+
+<section class="panel">
+<h2>02｜工站流程監控</h2>
+<div id="flow" class="flow">
+等待資料...
+</div>
+</section>
+
+<div class="grid">
+<section class="panel">
+<h2>03｜各工站平均 CT</h2>
+<div id="bars"></div>
+</section>
+
+<section class="panel">
+<h2>04｜工站統計摘要</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>工站</th>
+<th>完成筆數</th>
+<th>平均 CT</th>
+<th>總加工時間</th>
+</tr>
+</thead>
+<tbody id="stationRows"></tbody>
+</table>
+</div>
+</section>
+</div>
+
+<section class="panel">
+<h2>05｜組別績效比較</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>組別</th>
+<th>完工數</th>
+<th>總生產時間</th>
+<th>整線 CT</th>
+<th>產出率</th>
+<th>瓶頸站</th>
+</tr>
+</thead>
+<tbody id="groupRows"></tbody>
+</table>
+</div>
+</section>
+
+<section class="panel">
+<h2>06｜WIP 歷程</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>時間</th>
+<th>緩衝區</th>
+<th>上游</th>
+<th>下游</th>
+<th>變動量</th>
+<th>目前 WIP</th>
+</tr>
+</thead>
+<tbody id="wipRows"></tbody>
+</table>
+</div>
+</section>
+
+<section class="panel">
+<h2>07｜詳細生產歷程 Event Log</h2>
+<div class="controls">
+ <input id="search" placeholder="搜尋產品編號或工站" oninput="renderEvents()">
+ <select id="stationFilter" onchange="renderEvents()">
+  <option value="">全部工站</option>
+ </select>
+</div>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>產品</th>
+<th>工站</th>
+<th>開始時間</th>
+<th>結束時間</th>
+<th>加工時間</th>
+<th>狀態</th>
+</tr>
+</thead>
+<tbody id="eventRows"></tbody>
+</table>
+</div>
+</section>
+
+</main>
+
+<script>
+"use strict";
+
+/* ===============================
+   SUPABASE 設定
+================================ */
+
+const TABLES = {
+ events:"event",
+ wip:"station_wip",
+ flow:"station_flow",
+ runs:"production_run",
+ timeline:"wip_timeline"
+};
+
+let DB = {
+ events:[],
+ wip:[],
+ flow:[],
+ runs:[],
+ timeline:[]
+};
+
+let loading = false;
+
+const $ = id => document.getElementById(id);
+
+const norm = v => String(v ?? "").trim().toUpperCase();
+
+const number = v => {
+ if(v===null || v===undefined || v==="") return null;
+ const n=Number(v);
+ return Number.isFinite(n)?n:null;
+};
+
+const date = v => {
+ if(!v) return null;
+ const d=new Date(v);
+ return Number.isNaN(d.getTime())?null:d;
+};
+
+const avg = arr =>
+ arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : null;
+
+const groupOf = v =>
+ norm(v).match(/G\d+/)?.[0] || "";
+
+const roundOf = v => {
+ const s=norm(v);
+ const m=s.match(/(?:^|[-_])TEST[_-]?(\d+)(?:[-_]|$)|(?:^|[-_])T(\d+)(?:[-_]|$)/);
+ if(m) return "TEST"+Number(m[1]||m[2]);
+ if(/FORMAL|OFFICIAL/.test(s)) return "FORMAL";
+ return "";
+};
+
+function identity(r){
+ const fields=[
+  r.group_id,
+  r.base_group_id,
+  r.flow_key,
+  r.run_code,
+  r.product_id
+ ];
+
+ return {
+  group:fields.map(groupOf).find(Boolean)||"",
+  round:fields.map(roundOf).find(Boolean)||roundOf(r.round)||""
+ };
+}
+
+/* ===============================
+   讀取 SUPABASE
+================================ */
+
+async function readTable(table,url,key){
+ let result=[];
+ let offset=0;
+
+ for(let page=0;page<1000;page++){
+
+  const query=new URLSearchParams({
+   select:"*",
+   limit:"1000",
+   offset:String(offset)
+  });
+
+  const response=await fetch(
+   url.replace(/\/$/,"")+
+   "/rest/v1/"+table+"?"+query,
+   {
+    headers:{
+     apikey:key,
+     Authorization:"Bearer "+key
+    }
+   }
+  );
+
+  if(!response.ok){
+   throw new Error(
+    table+" HTTP "+response.status+
+    " "+(await response.text()).slice(0,200)
+   );
+  }
+
+  const rows=await response.json();
+
+  if(!Array.isArray(rows)){
+   throw new Error(table+" 資料格式錯誤");
+  }
+
+  result.push(...rows);
+
+  if(rows.length<1000) break;
+
+  offset+=rows.length;
+ }
+
+ return result;
+}
+
+async function connect(){
+ if(loading) return;
+
+ const url=$("url").value.trim();
+ const key=$("key").value.trim();
+
+ if(!url || !key){
+  alert("請輸入 Supabase URL 和 Key");
+  return;
+ }
+
+ loading=true;
+ $("status").textContent="正在連線與讀取資料...";
+
+ try{
+
+  const entries=await Promise.all(
+   Object.entries(TABLES).map(
+    async ([name,table])=>[
+     name,
+     await readTable(table,url,key)
+    ]
+   )
+  );
+
+  DB=Object.fromEntries(entries);
+
+  $("status").textContent=
+   "連線成功！ event："+DB.events.length+
+   "｜WIP："+DB.wip.length+
+   "｜Flow："+DB.flow.length+
+   "｜Run："+DB.runs.length+
+   "｜Timeline："+DB.timeline.length;
+
+  buildFilters();
+  updateRuns();
+  render();
+
+ }catch(error){
+
+  $("status").textContent="連線失敗："+error.message;
+  console.error(error);
+
+ }finally{
+  loading=false;
+ }
+}
+
+function refreshData(){
+ connect();
+}
+
+/* ===============================
+   Run UUID 對應
+================================ */
+
+function runMap(){
+ const map=new Map();
+
+ for(const r of DB.runs){
+  const id=norm(r.id);
+  if(id){
+   map.set(id,{
+    group:groupOf(r.group_id),
+    round:roundOf(r.run_code)
+   });
+  }
+ }
+
+ return map;
+}
+
+function identify(r){
+ const x=identity(r);
+ const map=runMap();
+
+ const id=norm(r.run_uuid||r.run_id);
+ const linked=map.get(id)||{};
+
+ return {
+  group:x.group||linked.group||"",
+  round:x.round||linked.round||""
+ };
+}
+
+function buildFilters(){
+
+ const pairs=new Map();
+
+ for(const r of DB.events){
+  const x=identify(r);
+
+  if(x.group && x.round){
+   pairs.set(x.group+"|"+x.round,x);
+  }
+ }
+
+ const groups=[...new Set(
+  [...pairs.values()].map(x=>x.group)
+ )];
+
+ $("group").innerHTML=
+ '<option value="">全部組別</option>'+
+ groups.map(x=>`<option>${x}</option>`).join("");
+
+ $("round").innerHTML=
+ '<option value="">全部場次</option>'+
+ [...new Set([...pairs.values()].map(x=>x.round))]
+ .map(x=>`<option>${x}</option>`).join("");
+}
+
+function updateRuns(){
+
+ const events=filteredEvents();
+
+ const ids=[...new Set(
+  events.map(r=>norm(r.run_uuid||r.run_id)).filter(Boolean)
+ )];
+
+ $("run").innerHTML=
+ '<option value="">全部執行紀錄</option>'+
+ ids.map(x=>`<option value="${x}">${x}</option>`).join("");
+
+ render();
+}
+
+function filteredEvents(){
+
+ const group=$("group").value;
+ const round=$("round").value;
+
+ return DB.events.filter(r=>{
+  const x=identify(r);
+
+  return (!group||x.group===group)&&
+         (!round||x.round===round);
+ });
+}
+
+/* ===============================
+   篩選資料
+================================ */
+
+function selectedData(){
+
+ const group=$("group").value;
+ const round=$("round").value;
+ const run=$("run").value;
+
+ const events=filteredEvents().filter(r=>
+  !run || norm(r.run_uuid||r.run_id)===run
+ );
+
+ const runIds=new Set(
+  events.map(r=>norm(r.run_uuid||r.run_id)).filter(Boolean)
+ );
+
+ function filterShared(rows){
+  return rows.filter(r=>{
+   const x=identify(r);
+   if(group && x.group!==group) return false;
+   if(round && x.round && x.round!==round) return false;
+
+   const id=norm(r.run_uuid||r.run_id);
+
+   if(run && id && id!==run) return false;
+   if(run && !id) return false;
+
+   return true;
+  });
+ }
+
+ return {
+  events,
+  flow:filterShared(DB.flow),
+  wip:filterShared(DB.wip),
+  timeline:filterShared(DB.timeline)
+ };
+}
+
+/* ===============================
+   工站統計
+================================ */
+
+function isCompleted(r){
+ return date(r.finish_time)!==null;
+}
+
+function duration(r){
+ const d=number(r.duration_sec);
+
+ if(d!==null && d>=0) return d;
+
+ const a=date(r.start_time);
+ const b=date(r.finish_time);
+
+ if(a && b && b>=a){
+  return (b-a)/1000;
+ }
+
+ return null;
+}
+
+function stationStats(events){
+
+ const map=new Map();
+
+ for(const r of events){
+
+  if(!isCompleted(r)) continue;
+
+  const station=norm(r.station_id);
+  const time=duration(r);
+
+  if(!station || time===null) continue;
+
+  if(!map.has(station)){
+   map.set(station,[]);
+  }
+
+  map.get(station).push(time);
+ }
+
+ return [...map.entries()].map(([station,times])=>({
+  station,
+  count:times.length,
+  total:times.reduce((a,b)=>a+b,0),
+  ct:avg(times)
+ })).sort((a,b)=>
+  a.station.localeCompare(b.station,undefined,{numeric:true})
+ );
+}
+
+/* ===============================
+   流程終點判定
+================================ */
+
+function terminalStations(flow){
+
+ const stations=new Set();
+ const outgoing=new Set();
+
+ for(const r of flow){
+  if(r.station_id){
+   stations.add(norm(r.station_id));
+  }
+
+  if(r.next_station_id){
+   outgoing.add(norm(r.station_id));
+   stations.add(norm(r.next_station_id));
+  }
+ }
+
+ return [...stations].filter(
+  s=>!outgoing.has(s)
+ );
+}
+
+function calculate(events,flow,wipRows){
+
+ const stats=stationStats(events);
+ const terminals=terminalStations(flow);
+
+ const done=events.filter(isCompleted);
+
+ const terminalEvents=done.filter(r=>
+  terminals.includes(norm(r.station_id))
+ );
+
+ const products=new Set(
+  terminalEvents.map(r=>r.product_id).filter(Boolean)
+ );
+
+ const output=products.size;
+
+ const starts=done.map(r=>date(r.start_time)).filter(Boolean);
+ const ends=done.map(r=>date(r.finish_time)).filter(Boolean);
+
+ let elapsed=null;
+
+ if(starts.length && ends.length){
+  elapsed=(
+   Math.max(...ends.map(d=>d.getTime()))-
+   Math.min(...starts.map(d=>d.getTime()))
+  )/1000;
+ }
+
+ const work=stats.reduce((s,x)=>s+x.total,0);
+
+ const cycle=output && elapsed!==null
+  ? elapsed/output:null;
+
+ const rate=output && elapsed>0
+  ? output/(elapsed/3600):null;
+
+ const bottleneck=stats.length
+  ? stats.reduce((a,b)=>b.ct>a.ct?b:a)
+  : null;
+
+ const sumCT=stats.reduce((s,x)=>s+x.ct,0);
+
+ const balance=bottleneck && bottleneck.ct>0
+  ? sumCT/(stats.length*bottleneck.ct)*100
+  : null;
+
+ const wipValues=wipRows
+  .filter(r=>!norm(r.station_id).endsWith("_LIMIT"))
+  .map(r=>number(r.input_wip))
+  .filter(v=>v!==null);
+
+ return {
+  stats,output,elapsed,work,cycle,rate,
+  bottleneck,balance,
+  wip:avg(wipValues),
+  terminals
+ };
+}
+
+/* ===============================
+   主畫面
+================================ */
+
+function render(){
+
+ const data=selectedData();
+
+ const result=calculate(
+  data.events,
+  data.flow,
+  data.wip
+ );
+
+ $("output").textContent=result.output;
+ $("elapsed").textContent=result.elapsed===null
+  ?"—":result.elapsed.toFixed(1)+" 秒";
+
+ $("cycle").textContent=result.cycle===null
+  ?"—":result.cycle.toFixed(2)+" 秒";
+
+ $("rate").textContent=result.rate===null
+  ?"—":result.rate.toFixed(2)+" 件/小時";
+
+ $("bottleneck").textContent=
+  result.bottleneck?.station||"—";
+
+ $("balance").textContent=result.balance===null
+  ?"—":result.balance.toFixed(1)+"%";
+
+ $("worktime").textContent=result.work.toFixed(1)+" 秒";
+
+ $("wip").textContent=result.wip===null
+  ?"—":result.wip.toFixed(1)+" 件";
+
+ renderStations(result.stats);
+ renderFlow(data,result);
+ renderWIP(data.timeline);
+ renderEvents();
+ renderGroups();
+}
+
+/* ===============================
+   CT 圖表與工站表
+================================ */
+
+function renderStations(stats){
+
+ const max=Math.max(0,...stats.map(x=>x.ct));
+
+ $("bars").innerHTML=stats.map(s=>`
+ <div class="bar">
+  <span>${s.station}</span>
+  <div class="track">
+   <div class="fill" style="width:${max?s.ct/max*100:0}%"></div>
+  </div>
+  <b>${s.ct.toFixed(1)}s</b>
+ </div>
+ `).join("");
+
+ $("stationRows").innerHTML=stats.map(s=>`
+ <tr>
+  <td>${s.station}</td>
+  <td>${s.count}</td>
+  <td>${s.ct.toFixed(2)}</td>
+  <td>${s.total.toFixed(1)}</td>
+ </tr>
+ `).join("");
+}
+
+/* ===============================
+   工站流程
+================================ */
+
+function renderFlow(data,result){
+
+ const flow=data.flow;
+
+ const stations=[...new Set(
+  flow.map(r=>norm(r.station_id)).filter(Boolean)
+ )];
+
+ const stats=result.stats;
+ const max=Math.max(0,...stats.map(x=>x.ct));
+
+ $("flow").innerHTML=stations.map(st=>{
+  const s=stats.find(x=>x.station===st);
+  const hot=s && s.ct===max;
+
+  const wip=data.wip
+   .filter(r=>norm(r.station_id)===st)
+   .sort((a,b)=>
+    new Date(b.updated_at)-new Date(a.updated_at)
+   )[0];
+
+  return `
+  <div class="station ${hot?"hot":""}">
+   <b>${st}</b>
+   <div class="muted">平均 CT：${s?s.ct.toFixed(1):"—"} 秒</div>
+   <div class="muted">站前 WIP：${wip?.input_wip??"—"}</div>
+   <div class="muted">${hot?"⚠ 瓶頸站":""}</div>
+  </div>`;
+ }).join("");
+}
+
+/* ===============================
+   WIP 歷程
+================================ */
+
+function renderWIP(rows){
+
+ const sorted=[...rows].sort((a,b)=>
+  new Date(b.event_time)-new Date(a.event_time)
+ );
+
+ $("wipRows").innerHTML=sorted.slice(0,100).map(r=>`
+ <tr>
+  <td>${r.event_time||"—"}</td>
+  <td>${r.buffer_id||"—"}</td>
+  <td>${r.from_station||"—"}</td>
+  <td>${r.to_station||"—"}</td>
+  <td>${r.delta_wip??"—"}</td>
+  <td>${r.wip_after??"—"}</td>
+ </tr>
+ `).join("");
+}
+
+/* ===============================
+   Event Log
+================================ */
+
+function renderEvents(){
+
+ const data=selectedData();
+ const search=norm($("search").value);
+ const station=$("stationFilter").value;
+
+ const rows=data.events.filter(r=>
+  (!search ||
+   norm(r.product_id).includes(search) ||
+   norm(r.station_id).includes(search)) &&
+  (!station || norm(r.station_id)===station)
+ ).sort((a,b)=>
+  new Date(b.start_time)-new Date(a.start_time)
+ );
+
+ const stations=[...new Set(
+  data.events.map(r=>norm(r.station_id)).filter(Boolean)
+ )];
+
+ const old=$("stationFilter").value;
+
+ $("stationFilter").innerHTML=
+  '<option value="">全部工站</option>'+
+  stations.map(s=>`<option>${s}</option>`).join("");
+
+ $("stationFilter").value=old;
+
+ $("eventRows").innerHTML=rows.map(r=>`
+ <tr>
+  <td>${r.product_id||"—"}</td>
+  <td>${r.station_id||"—"}</td>
+  <td>${r.start_time||"—"}</td>
+  <td>${r.finish_time||"—"}</td>
+  <td>${duration(r)===null?"—":duration(r).toFixed(1)}</td>
+  <td>${r.status||"—"}</td>
+ </tr>
+ `).join("");
+}
+
+/* ===============================
+   組別比較
+================================ */
+
+function renderGroups(){
+
+ const groups=[...new Set(
+  DB.events.map(r=>identify(r).group).filter(Boolean)
+ )];
+
+ $("groupRows").innerHTML=groups.map(g=>{
+
+  const events=DB.events.filter(r=>
+   identify(r).group===g
+  );
+
+  const groupFlows=DB.flow.filter(r=>
+   identify(r).group===g
+  );
+
+  const groupWip=DB.wip.filter(r=>
+   identify(r).group===g
+  );
+
+  const r=calculate(events,groupFlows,groupWip);
+
+  return `
+  <tr>
+   <td>${g}</td>
+   <td>${r.output}</td>
+   <td>${r.elapsed===null?"—":r.elapsed.toFixed(1)}</td>
+   <td>${r.cycle===null?"—":r.cycle.toFixed(2)}</td>
+   <td>${r.rate===null?"—":r.rate.toFixed(2)}</td>
+   <td>${r.bottleneck?.station||"—"}</td>
+  </tr>`;
+ }).join("");
+}
+
+</script>
+</body>
+</html>
